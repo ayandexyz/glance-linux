@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `setup-lock` patches Omarchy 4.6's lock plugin again. Neither `diffs/4.0/`
+  nor `diffs/4.5/` applied to it, so `apply.sh` left the stock lock screen. 4.6
+  dropped `powerSaverActive` from `LockView.qml`, and rewrote
+  `passwordPam.onCompleted` in `Service.qml`: it now returns early unless
+  `authenticatingPassword` is set, and `handlePasswordFailure()` clears that
+  flag itself. The new `diffs/4.6/` set is the 4.5 set rebased onto 4.6. On a
+  miss it calls `faceScanMissed()` before `handlePasswordFailure()`, and leaves
+  the flag for 4.6's guard to clear.
+
 ## 0.4.0 — 2026-10-22
 
 ### Added
