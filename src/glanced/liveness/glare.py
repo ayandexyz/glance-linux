@@ -19,6 +19,7 @@ from typing import Optional
 
 import numpy as np
 
+from .._fast import native as _fast_native
 from .frame import GlareSample
 
 #: Near-white, near-gray pixel — the signature of a direct specular highlight (a
@@ -47,6 +48,16 @@ def extract(face_crop: np.ndarray) -> Optional[GlareSample]:
     height, width = face_crop.shape[:2]
     if height <= 0 or width <= 0:
         return None
+
+    fast = _fast_native()
+    if fast is not None and isinstance(face_crop, np.ndarray) and face_crop.dtype == np.uint8:
+        res = fast.glare_extract(face_crop)
+        if res is not None:
+            return GlareSample(
+                crop_pixel_width=res[0],
+                specular_fraction=res[1],
+                specular_cluster_ratio=res[2],
+            )
 
     rgb = face_crop[:, :, :3].astype(np.float32)
     r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]

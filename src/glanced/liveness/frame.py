@@ -46,6 +46,9 @@ class LandmarkRegion(str, Enum):
 #: deterministic order, so this is defined once here rather than relying on
 #: dict or set ordering at each site.
 ALL_REGIONS: tuple[LandmarkRegion, ...] = tuple(LandmarkRegion)
+_REGION_INDEX: dict[LandmarkRegion, int] = {r: i for i, r in enumerate(ALL_REGIONS)}
+_EMPTY_POINTS = np.empty((0, 2), dtype=np.float64)
+_EMPTY_POINTS.setflags(write=False)
 
 
 @dataclass(frozen=True)
@@ -163,13 +166,46 @@ class LivenessFrame:
     #: data), in which case the gloss/glare cue abstains rather than guessing.
     glare: Optional[GlareSample] = None
 
+    #: Internal per-region (N, 2) float64 cache keyed by `ALL_REGIONS` order.
+    #: Validated against `self.landmarks` identity so `dataclasses.replace()`
+    #: with new landmarks automatically invalidates stale arrays.
+    _region_cache: Optional[tuple[np.ndarray, ...]] = field(
+        default=None, repr=False, compare=False
+    )
+    _region_cache_landmarks: Optional[Sequence[LandmarkPoint]] = field(
+        default=None, repr=False, compare=False
+    )
+
+    def region_arrays(self) -> tuple[np.ndarray, ...]:
+        """All 10 regions as contiguous (N, 2) float64 arrays in `ALL_REGIONS` order."""
+        cache = self._region_cache
+        if cache is not None and self._region_cache_landmarks is self.landmarks:
+            return cache
+        if not self.landmarks:
+            built = (_EMPTY_POINTS,) * len(ALL_REGIONS)
+        else:
+            buckets: list[list[tuple[int, float, float]]] = [[] for _ in range(len(ALL_REGIONS))]
+            for p in self.landmarks:
+                idx = _REGION_INDEX.get(p.region)
+                if idx is not None:
+                    buckets[idx].append((p.index_in_region, p.x, p.y))
+            arrays: list[np.ndarray] = []
+            for bucket in buckets:
+                if not bucket:
+                    arrays.append(_EMPTY_POINTS)
+                else:
+                    bucket.sort(key=lambda item: item[0])
+                    arrays.append(
+                        np.ascontiguousarray(
+                            [(x, y) for _, x, y in bucket], dtype=np.float64
+                        )
+                    )
+            built = tuple(arrays)
+        self._region_cache = built
+        self._region_cache_landmarks = self.landmarks
+        return built
+
     def points_of(self, region: LandmarkRegion) -> np.ndarray:
         """This frame's points for one region as an (N, 2) float array, in
         stable `index_in_region` order. Empty (0, 2) if the region is absent."""
-        pts = sorted(
-            (p for p in self.landmarks if p.region is region),
-            key=lambda p: p.index_in_region,
-        )
-        if not pts:
-            return np.empty((0, 2), dtype=float)
-        return np.array([(p.x, p.y) for p in pts], dtype=float)
+        return self.region_arrays()[_REGION_INDEX[region]]

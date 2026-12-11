@@ -178,6 +178,21 @@ python -m venv .venv && .venv/bin/pip install -e '.[runtime,gui,dev]'
 .venv/bin/glancectl live --mode heavy        # liveness against your webcam, no unlock
 ```
 
+### Optional native Rust accelerator
+
+The liveness geometry (`planar`, `geometry`) and pixel glare/bezel helpers
+have an optional PyO3 Rust accelerator in `native/fa_glance/` (no runtime
+dependency — everything falls back to pure Python/NumPy when it is absent or
+`GLANCE_DISABLE_NATIVE=1` is set):
+
+```bash
+cargo build --release --manifest-path native/fa_glance/Cargo.toml
+cp native/fa_glance/target/release/lib_fast_native.so src/glanced/_fast_native.so
+```
+
+Pass `RUSTFLAGS="-C target-cpu=native"` to `cargo build` if you want
+host-specific SIMD tuning on local builds.
+
 The camera is the first V4L2 node that captures video, skipping hardware
 codecs and metadata nodes; on an Apple Silicon Mac under Asahi that is
 `/dev/video1`, because `/dev/video0` is the video decoder. Set

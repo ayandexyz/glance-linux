@@ -107,9 +107,13 @@ class MediaPipeLandmarker:
 
         self.task_path = Path(task_path or paths.landmarker_task())
         models.verify(self.task_path, models.LANDMARKER.sha256, "face_landmarker.task")
+        base_kwargs = {"model_asset_path": str(self.task_path)}
+        delegate = getattr(BaseOptions, "Delegate", None)
+        if delegate is not None and hasattr(delegate, "CPU"):
+            base_kwargs["delegate"] = delegate.CPU
         self._landmarker = vision.FaceLandmarker.create_from_options(
             vision.FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=str(self.task_path)),
+                base_options=BaseOptions(**base_kwargs),
                 running_mode=vision.RunningMode.VIDEO,
                 num_faces=num_faces,
                 # The yaw the depth/pose and flat-vs-3D gates both depend on.
@@ -127,7 +131,11 @@ class MediaPipeLandmarker:
             return None
 
         landmarks = result.face_landmarks[0]
-        mesh = np.array([(lm.x * width, lm.y * height) for lm in landmarks], dtype=float)
+        mesh = np.fromiter(
+            (coord for lm in landmarks for coord in (lm.x * width, lm.y * height)),
+            dtype=np.float64,
+            count=len(landmarks) * 2,
+        ).reshape(-1, 2)
 
         yaw = pitch = None
         matrices = getattr(result, "facial_transformation_matrixes", None)

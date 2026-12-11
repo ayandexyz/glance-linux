@@ -16,6 +16,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from .._fast import native as _fast_native
 from .frame import ALL_REGIONS, CueReading, LandmarkRegion, LivenessFrame
 from .geometry import clamp, median_value, solve_robust_homography
 
@@ -285,6 +286,45 @@ def evaluate(
     """Fold a rolling window into the flat-vs-3D reading."""
     last = window[-1] if window else None
     last_landmark_count = len(last.landmarks) if last is not None else 0
+
+    fast = _fast_native()
+    if fast is not None:
+        (
+            planar_score,
+            planar_confidence,
+            pairs_analyzed,
+            rejected,
+            median_fit,
+            median_probe,
+            excess,
+            coherence,
+            motion,
+            diagnostics,
+        ) = fast.evaluate_planar_window(
+            [f.region_arrays() for f in window],
+            [f.interocular_distance for f in window],
+            [bool(f.has_reliable_landmarks) for f in window],
+            [f.yaw for f in window],
+            tuning.excess_floor,
+            tuning.excess_ceiling,
+            tuning.coherence_floor,
+            tuning.motion_gate,
+            tuning.min_yaw_range_degrees,
+        )
+        return GeometryLivenessResult(
+            planar_residual_score=planar_score,
+            planar_confidence=planar_confidence,
+            valid_landmark_count=last_landmark_count,
+            pairs_analyzed=pairs_analyzed,
+            rejected_pair_count=rejected,
+            median_fit_residual=median_fit,
+            median_probe_residual=median_probe,
+            excess_ratio=excess,
+            coherence=coherence,
+            motion_magnitude=motion,
+            diagnostic_ratios=diagnostics,
+        )
+
     diagnostics = _diagnostic_ratios(last)
 
     if len(window) < 3:

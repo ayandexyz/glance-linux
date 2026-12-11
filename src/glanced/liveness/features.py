@@ -35,7 +35,7 @@ from typing import Optional, Sequence
 import numpy as np
 
 from . import bezel, glare as glare_module
-from .frame import LandmarkPoint, LandmarkRegion, LivenessFrame
+from .frame import ALL_REGIONS, LandmarkPoint, LandmarkRegion, LivenessFrame
 from .scoring import eye_aspect_ratio
 
 # --- MediaPipe FaceMesh index groups -----------------------------------------
@@ -79,6 +79,18 @@ REGION_INDICES: dict[LandmarkRegion, tuple[int, ...]] = {
     LandmarkRegion.FACE_CONTOUR: FACE_CONTOUR,
     LandmarkRegion.MEDIAN_LINE: MEDIAN_LINE,
 }
+
+_ORDERED_REGION_INDICES: tuple[tuple[int, ...], ...] = tuple(
+    REGION_INDICES[region] for region in ALL_REGIONS
+)
+_ORDERED_REGION_ARRAYS: tuple[np.ndarray, ...] = tuple(
+    np.array(indices, dtype=np.intp) for indices in _ORDERED_REGION_INDICES
+)
+_ORDERED_REGION_MAX: tuple[int, ...] = tuple(
+    max(indices) for indices in _ORDERED_REGION_INDICES
+)
+_EMPTY_REGION = np.empty((0, 2), dtype=np.float64)
+_EMPTY_REGION.setflags(write=False)
 
 #: Below this interocular distance there is not enough pixel detail for the
 #: precision cues, and residual noise spikes. Stands in for upstream's
@@ -207,7 +219,7 @@ def extract(
 
     glare_sample = glare_module.extract(face_crop) if face_crop is not None else None
 
-    mesh = np.asarray(mesh, dtype=float).reshape(-1, 2) if mesh is not None else np.empty((0, 2))
+    mesh = np.asarray(mesh, dtype=np.float64).reshape(-1, 2) if mesh is not None else np.empty((0, 2), dtype=np.float64)
     if len(mesh) == 0:
         return LivenessFrame(
             timestamp=ts,
@@ -219,21 +231,37 @@ def extract(
             glare=glare_sample,
         )
 
+    mesh_len = len(mesh)
+    region_cache_list: list[np.ndarray] = []
+    for idx_tuple, idx_arr, max_idx in zip(
+        _ORDERED_REGION_INDICES, _ORDERED_REGION_ARRAYS, _ORDERED_REGION_MAX
+    ):
+        if max_idx < mesh_len:
+            region_cache_list.append(np.ascontiguousarray(mesh[idx_arr], dtype=np.float64))
+        else:
+            valid = [i for i in idx_tuple if i < mesh_len]
+            if valid:
+                region_cache_list.append(np.ascontiguousarray(mesh[valid], dtype=np.float64))
+            else:
+                region_cache_list.append(_EMPTY_REGION)
+    region_cache = tuple(region_cache_list)
+
     iod = interocular_distance(mesh)
-    left_ear = eye_aspect_ratio(_points(mesh, LEFT_EYE))
-    right_ear = eye_aspect_ratio(_points(mesh, RIGHT_EYE))
+    left_ear = eye_aspect_ratio(region_cache[0])
+    right_ear = eye_aspect_ratio(region_cache[1])
 
     nose_offset_ratio: Optional[float] = None
     left_center = eye_center(mesh, LEFT_IRIS, LEFT_EYE)
     right_center = eye_center(mesh, RIGHT_IRIS, RIGHT_EYE)
-    nose_center = _centroid(_points(mesh, NOSE))
+    nose_center = _centroid(region_cache[4])
     if iod is not None and iod > 0 and left_center is not None and right_center is not None and nose_center is not None:
         eye_mid_x = (left_center[0] + right_center[0]) / 2.0
         nose_offset_ratio = float((nose_center[0] - eye_mid_x) / iod)
 
+    landmarks = tuple(all_points(mesh))
     return LivenessFrame(
         timestamp=ts,
-        landmarks=tuple(all_points(mesh)),
+        landmarks=landmarks,
         interocular_distance=iod,
         yaw=yaw,
         left_eye_aspect_ratio=left_ear,
@@ -242,4 +270,6 @@ def extract(
         has_reliable_landmarks=iod is not None and iod >= MIN_RELIABLE_INTEROCULAR_PX,
         device_overlap_fraction=device_overlap,
         glare=glare_sample,
+        _region_cache=region_cache,
+        _region_cache_landmarks=landmarks,
     )

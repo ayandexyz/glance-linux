@@ -100,6 +100,8 @@ class Camera:
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)
         capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.height)
         capture.set(cv2.CAP_PROP_FPS, self.config.fps)
+        # Keep the V4L2 driver buffer shallow so each grab delivers a fresh frame.
+        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         self._capture = capture
         with self._cond:
             self._stopping = self._ended = self._wanted = self._release_in_reader = False

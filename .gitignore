@@ -18,3 +18,6 @@ dist/
 # setuptools output. Never tracked: a wheel built in place would ship whatever
 # stale modules were left here.
 build/
+
+# Optional Rust accelerator build output.
+native/*/target/
