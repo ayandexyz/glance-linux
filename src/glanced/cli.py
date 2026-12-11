@@ -582,6 +582,7 @@ def _daemon(args: argparse.Namespace) -> int:
         lockout_seconds=args.lockout,
         attention=not args.no_attention,
         attention_fps=args.attention_fps,
+        prewarm=True,
     )
     if daemon.arm_from_file():
         logging.info("armed from remembered passphrase")

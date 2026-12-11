@@ -101,6 +101,7 @@ class Daemon:
         attention_fps: float = DEFAULT_FPS,
         landmarker_factory: Optional[Callable[[], Any]] = None,
         camera_factory: Optional[Callable[[str], Any]] = None,
+        prewarm: bool = False,
     ) -> None:
         self.mode = mode
         from . import v4l2
@@ -121,6 +122,8 @@ class Daemon:
         self.failures = 0
         self._locked_until = 0.0
         self._processor = None
+        self._processor_lock = threading.Lock()
+        self._prewarm = prewarm
         self._processor_factory = processor_factory or self._default_processor
         # Head pose for the desktop. Separate landmarker, separate socket,
         # and it yields the camera to any scan; see attention.py.
@@ -188,6 +191,10 @@ class Daemon:
         PreviewWriter().clear()
 
         self._running = True
+        if self._prewarm and self.session.armed:
+            threading.Thread(
+                target=self._prewarm_processor, daemon=True, name="glance-prewarm"
+            ).start()
         log.info("listening on %s", ", ".join(server.getsockname() for server in self._servers))
         try:
             while self._running:
@@ -297,9 +304,17 @@ class Daemon:
         return FaceProcessor()
 
     def _get_processor(self):
-        if self._processor is None:
-            self._processor = self._processor_factory()
-        return self._processor
+        with self._processor_lock:
+            if self._processor is None:
+                self._processor = self._processor_factory()
+            return self._processor
+
+    def _prewarm_processor(self) -> None:
+        try:
+            self._get_processor()
+            log.info("face processor prewarmed")
+        except Exception as error:
+            log.warning("face processor prewarm failed: %s", error)
 
     def run_scan(self) -> ScanResult:
         """One unlock attempt: open the camera, feed frames until the pipeline

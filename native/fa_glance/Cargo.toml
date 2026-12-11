@@ -1,0 +1,19 @@
+[package]
+name = "fa_glance"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "_fast_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[workspace]

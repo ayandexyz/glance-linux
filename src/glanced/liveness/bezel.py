@@ -22,6 +22,8 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from .._fast import native as _fast_native
+
 try:  # pragma: no cover - exercised only by import environment
     import cv2
 except ImportError:  # pragma: no cover
@@ -86,6 +88,9 @@ DEFAULT_BEZEL_TUNING = BezelTuning()
 
 def _corner_angles_ok(quad: np.ndarray, tolerance_degrees: float) -> bool:
     """True when every corner of the quad is within tolerance of 90 degrees."""
+    fast = _fast_native()
+    if fast is not None:
+        return bool(fast.bezel_corner_angles_ok(quad, float(tolerance_degrees)))
     for i in range(4):
         prev_pt = quad[(i - 1) % 4]
         here = quad[i]
@@ -105,6 +110,9 @@ def _corner_angles_ok(quad: np.ndarray, tolerance_degrees: float) -> bool:
 
 def _edge_support(quad: np.ndarray, edges: np.ndarray) -> float:
     """Fraction of the quad's perimeter that sits on a detected edge pixel."""
+    fast = _fast_native()
+    if fast is not None and isinstance(edges, np.ndarray) and edges.dtype == np.uint8:
+        return float(fast.bezel_edge_support(quad, edges))
     height, width = edges.shape[:2]
     hits = 0
     total = 0

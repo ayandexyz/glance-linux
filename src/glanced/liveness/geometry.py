@@ -16,6 +16,8 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from .._fast import native as _fast_native
+
 
 @dataclass(frozen=True)
 class Homography:
@@ -41,6 +43,9 @@ class Homography:
         pts = np.asarray(points, dtype=float).reshape(-1, 2)
         if pts.size == 0:
             return pts
+        fast = _fast_native()
+        if fast is not None:
+            return fast.homography_apply(self.m, pts)
         homo = np.hstack([pts, np.ones((len(pts), 1))])
         out = homo @ self.m.T
         w = out[:, 2]
@@ -96,6 +101,10 @@ def solve_homography(
     is better conditioned than the direct elimination, so marginal systems that
     the Swift declines may solve here.
     """
+    fast = _fast_native()
+    if fast is not None:
+        m = fast.solve_homography(source, destination, weights)
+        return Homography(m=m) if m is not None else None
     src = np.asarray(source, dtype=float).reshape(-1, 2)
     dst = np.asarray(destination, dtype=float).reshape(-1, 2)
     if len(src) != len(dst) or len(src) < 4:
@@ -170,6 +179,10 @@ def solve_robust_homography(
     underconstrained upper-face homography absorb the very parallax the
     flat-vs-3D cue exists to measure.
     """
+    fast = _fast_native()
+    if fast is not None:
+        m = fast.solve_robust_homography(source, destination)
+        return Homography(m=m) if m is not None else None
     src = np.asarray(source, dtype=float).reshape(-1, 2)
     dst = np.asarray(destination, dtype=float).reshape(-1, 2)
     current = solve_homography(src, dst)
@@ -205,6 +218,9 @@ def solve_similarity_transform(
     input), not by the liveness cues — kept alongside the homography because
     the two are the same family of question and upstream keeps them together.
     """
+    fast = _fast_native()
+    if fast is not None:
+        return fast.solve_similarity_transform(source, destination)
     src = np.asarray(source, dtype=float).reshape(-1, 2)
     dst = np.asarray(destination, dtype=float).reshape(-1, 2)
     if len(src) != len(dst) or len(src) < 2:
