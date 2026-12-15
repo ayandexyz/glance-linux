@@ -54,10 +54,11 @@ STALL_TIMEOUT = 5.0
 
 @dataclass
 class CameraConfig:
-    #: None picks the camera: $GLANCE_DEVICE, else libcamera when it can see
-    #: one, else the first V4L2 node that captures video (see
-    #: `capture.resolve`). A /dev/video path forces the V4L2 backend, and
-    #: "libcamera" or "libcamera:<index-or-id>" forces libcamera.
+    #: None picks the camera: $GLANCE_DEVICE, else libcamera on IPU
+    #: machines (whose /dev/video nodes are raw Bayer), else the first
+    #: V4L2 node that captures video (see `capture.resolve`). A /dev/video
+    #: path forces the V4L2 backend, and "libcamera" or
+    #: "libcamera:<index-or-id>" forces libcamera.
     device: Optional[str] = None
     width: int = 1280
     height: int = 720
@@ -66,14 +67,16 @@ class CameraConfig:
 
 def _open_capture(device: str, config: CameraConfig):
     if capture.is_libcamera(device):
-        from .libcamera_capture import LibcameraCapture
+        from .libcamera_capture import open_capture
 
-        return LibcameraCapture(
-            device=device,
+        # Python bindings when installed, GStreamer's libcamerasrc when
+        # the distro built libcamera without them (Arch).
+        return open_capture(
+            device,
             width=config.width,
             height=config.height,
             fps=config.fps,
-        ).open()
+        )
     return cv2.VideoCapture(device, cv2.CAP_V4L2)
 
 

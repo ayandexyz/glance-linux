@@ -625,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     enroll = subparsers.add_parser("enroll", help="capture your face into the encrypted store")
     enroll.add_argument("--name", required=True, help="identity name, e.g. your first name or 'glasses'")
     enroll.add_argument("--device", default=None,
-                        help="camera: /dev/videoN, or 'libcamera[:index]' (default: $GLANCE_DEVICE, else libcamera, else the first V4L2 device)")
+                        help="camera: /dev/videoN, or 'libcamera[:index]' (default: $GLANCE_DEVICE, else libcamera on IPU machines, else the first V4L2 device)")
     enroll.add_argument("--gui", action="store_true",
                         help="guide the sweep in a window with a camera preview (needs the 'gui' extra)")
     enroll.add_argument("--samples-per-pose", type=int, default=poses.SAMPLES_PER_POSE,
@@ -721,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     live.add_argument("--mode", choices=["light", "heavy"], default="heavy")
     live.add_argument("--device", default=None,
-                        help="camera: /dev/videoN, or 'libcamera[:index]' (default: $GLANCE_DEVICE, else libcamera, else the first V4L2 device)")
+                        help="camera: /dev/videoN, or 'libcamera[:index]' (default: $GLANCE_DEVICE, else libcamera on IPU machines, else the first V4L2 device)")
     live.add_argument("--scan-seconds", type=float, default=10.0)
     live.add_argument("--preview", action="store_true", help="also show the camera window")
     live.set_defaults(func=_live)
@@ -734,7 +734,7 @@ def main(argv: list[str] | None = None) -> int:
     daemon = subparsers.add_parser("daemon", help="run the service")
     daemon.add_argument("--mode", choices=["light", "heavy"], default="light")
     daemon.add_argument("--device", default=None,
-                        help="camera: /dev/videoN, or 'libcamera[:index]' (default: $GLANCE_DEVICE, else libcamera, else the first V4L2 device)")
+                        help="camera: /dev/videoN, or 'libcamera[:index]' (default: $GLANCE_DEVICE, else libcamera on IPU machines, else the first V4L2 device)")
     daemon.add_argument("--scan-timeout", type=float, default=8.0, help="seconds per unlock attempt")
     daemon.add_argument("--no-face-timeout", type=float, default=3.0,
                         help="give up this early when no face is in view, so a typed password is not kept waiting")

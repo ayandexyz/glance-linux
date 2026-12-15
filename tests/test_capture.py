@@ -35,7 +35,19 @@ def test_glance_device_beats_the_libcamera_probe(monkeypatch):
 
 def test_libcamera_is_preferred_when_it_sees_a_camera(monkeypatch):
     monkeypatch.setattr(capture, "libcamera_devices", lambda: ("\\_SB_.LNK1",))
+    monkeypatch.setattr(v4l2, "default_device", lambda: "/dev/video0")
+    monkeypatch.setattr(v4l2, "is_ipu_capture", lambda device: True)
     assert capture.resolve() == "libcamera"
+
+
+def test_libcamera_is_not_preferred_over_a_working_v4l2_camera(monkeypatch):
+    # A UVC webcam works perfectly well through V4L2 today; libcamera
+    # merely being able to see it (or another camera) must not move the
+    # default off the node that already works.
+    monkeypatch.setattr(capture, "libcamera_devices", lambda: ("cam",))
+    monkeypatch.setattr(v4l2, "default_device", lambda: "/dev/video0")
+    monkeypatch.setattr(v4l2, "is_ipu_capture", lambda device: False)
+    assert capture.resolve() == "/dev/video0"
 
 
 def test_v4l2_is_the_fallback_when_libcamera_sees_nothing(monkeypatch):

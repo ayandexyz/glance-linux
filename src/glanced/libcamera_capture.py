@@ -8,6 +8,13 @@ never gets a frame, which is why enrollment used to stop with no captures.
 
 This module gives `camera.Camera` the same grab/retrieve/release interface it
 uses for `cv2.VideoCapture`, backed by libcamera's Python bindings.
+`open_capture` is the entry point: it prefers those bindings, but several
+distributions (Arch's `libcamera` package ships no Python bindings at all)
+only offer libcamera to applications, so when the bindings are missing it
+falls back to `GstLibcameraCapture`, which runs GStreamer's `libcamerasrc`
+element in a subprocess and reads packed BGR frames off its stdout. The
+two transports ask libcamera for their frames differently but make the
+same promises to the caller about size and orientation.
 
 One sharp edge: the SoftwareIsp in libcamera 0.7.x has a statistics bug on
 these sensors. Asking for a size below half the sensor width makes it pick
@@ -24,12 +31,14 @@ import logging
 import mmap
 import os
 import select
+import shutil
+import subprocess
 import time
 from typing import Optional, Sequence
 
 import numpy as np
 
-from . import paths
+from . import paths, v4l2
 
 try:
     import cv2
@@ -43,6 +52,25 @@ log = logging.getLogger("glanced.libcamera_capture")
 STALL_TIMEOUT = 5.0
 
 
+def _rotation_setting() -> str:
+    """The configured rotation as written, from `$GLANCE_ROTATE` or the file."""
+    raw = os.environ.get("GLANCE_ROTATE", "").strip()
+    if not raw:
+        try:
+            raw = paths.ROTATION_FILE.read_text().strip()
+        except OSError:
+            raw = ""
+    return raw
+
+
+def _parse_rotation(raw: str) -> Optional[int]:
+    try:
+        rotation = int(raw) % 360
+    except ValueError:
+        return None
+    return rotation if rotation in (0, 90, 180, 270) else None
+
+
 def _configured_rotation(lib, camera) -> int:
     """Degrees to turn a libcamera frame clockwise (0/90/180/270).
 
@@ -51,18 +79,10 @@ def _configured_rotation(lib, camera) -> int:
     kernel driver declaring it (libcamera then reports Rotation = 0), so the
     last word has to be a setting the user can write.
     """
-    raw = os.environ.get("GLANCE_ROTATE", "").strip()
-    if not raw:
-        try:
-            raw = paths.ROTATION_FILE.read_text().strip()
-        except OSError:
-            raw = ""
+    raw = _rotation_setting()
     if raw:
-        try:
-            rotation = int(raw) % 360
-        except ValueError:
-            rotation = -1
-        if rotation in (0, 90, 180, 270):
+        rotation = _parse_rotation(raw)
+        if rotation is not None:
             return rotation
         log.warning("ignoring rotation %r (expected 0, 90, 180 or 270)", raw)
     try:
@@ -71,26 +91,117 @@ def _configured_rotation(lib, camera) -> int:
         return 0
 
 
+def _gst_rotation(rotation_override: Optional[int]) -> int:
+    """Rotation for the GStreamer transport, which has no camera object to
+    ask. Same setting precedence as `_configured_rotation`, except the
+    fallback: IPU sensors (the ov08x40 behind IPU6/IPU7 is the known case)
+    are mounted upside down without declaring it, so they default to a
+    half-turn instead of the camera property's 0. Only 0 and 180 are
+    honoured here — a quarter turn would swap the frame's dimensions,
+    which a fixed-size raw pipe cannot express.
+    """
+    if rotation_override is not None:
+        if rotation_override in (0, 180):
+            return rotation_override
+        log.warning("GStreamer transport ignores rotation %r (expected 0 or 180)", rotation_override)
+        return 0
+    raw = _rotation_setting()
+    if raw:
+        rotation = _parse_rotation(raw)
+        if rotation is not None:
+            if rotation in (90, 270):
+                log.warning("GStreamer transport ignores rotation %r (expected 0 or 180)", raw)
+                return 0
+            return rotation
+        log.warning("ignoring rotation %r (expected 0, 90, 180 or 270)", raw)
+    return 180 if v4l2.is_ipu_capture(v4l2.default_device()) else 0
+
+
 def _libcamera():
     import libcamera
 
     return libcamera
 
 
+def _bindings_available() -> bool:
+    try:
+        _libcamera()
+    except Exception:
+        return False
+    return True
+
+
+def _tool(name: str) -> Optional[str]:
+    """A GStreamer tool by PATH, or in /usr/bin — the daemon and PAM paths
+    run with minimal PATHs, and that is where every distro puts them."""
+    found = shutil.which(name)
+    if found:
+        return found
+    candidate = f"/usr/bin/{name}"
+    return candidate if os.path.exists(candidate) else None
+
+
+def _gstreamer_available() -> bool:
+    """True when GStreamer's libcamera element can be driven."""
+    inspect = _tool("gst-inspect-1.0")
+    if inspect is None or _tool("gst-launch-1.0") is None:
+        return False
+    try:
+        probe = subprocess.run(
+            [inspect, "libcamerasrc"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0
+
+
+def _gstreamer_cameras() -> list[str]:
+    # The element enumerates libcamera's cameras itself; there is no id
+    # to report back, only that a libcamera capture is possible at all.
+    return ["gstreamer-libcamerasrc"] if _gstreamer_available() else []
+
+
 def cameras() -> list[str]:
-    """Ids of the cameras libcamera can operate, [] if it is unavailable."""
+    """Ids of the cameras libcamera can operate, [] if it is unavailable.
+
+    Without the Python bindings the GStreamer element may still be able
+    to operate a camera (Arch's `libcamera` package is built without
+    bindings but ships the element via `gst-plugin-libcamera`), so that
+    counts too — one placeholder id, since the pipeline picks libcamera's
+    first camera itself.
+    """
     try:
         lib = _libcamera()
     except ImportError:
-        return []
+        return _gstreamer_cameras()
     try:
-        return [camera.id for camera in lib.CameraManager.singleton().cameras]
+        found = [camera.id for camera in lib.CameraManager.singleton().cameras]
     except Exception:
         return []
+    return found or _gstreamer_cameras()
 
 
 def available() -> bool:
     return bool(cameras())
+
+
+def open_capture(
+    device: str = "libcamera",
+    width: int = 1280,
+    height: int = 720,
+    fps: int = 30,
+    rotation: Optional[int] = None,
+):
+    """Open a libcamera capture through whichever transport is installed:
+    the Python bindings when they import, else GStreamer's libcamerasrc."""
+    if _bindings_available():
+        return LibcameraCapture(
+            device=device, width=width, height=height, fps=fps, rotation=rotation
+        ).open()
+    return GstLibcameraCapture(
+        device=device, width=width, height=height, fps=fps, rotation=rotation
+    ).open()
 
 
 def _pick_camera(lib, manager, device: str):
@@ -409,3 +520,159 @@ class LibcameraCapture:
             packed[height:] = uv
             return cv2.cvtColor(packed, cv2.COLOR_YUV2BGR_NV12)
         raise RuntimeError(f"libcamera delivered unsupported format {self._format}")
+
+
+# --- GStreamer transport (no Python bindings) -----------------------------
+
+
+def _gst_capture_size(width: int, height: int) -> "tuple[tuple[int, int], bool]":
+    """Where the GStreamer pipeline asks libcamera to capture, and whether
+    to pin the output format to BGRx.
+
+    Unlike the bindings path there is no negotiated stream configuration
+    to read the sensor's native size back from, so the full-mode rule
+    from `_capture_size` cannot be computed — expertise has to stand in
+    for it. On IPU the ov08x40's full stream is 3848x2176, and any smaller
+    request risks the binned mode that aborts SoftwareIsp (see the module
+    docstring); `$GLANCE_LIBCAMERA_CAPTURE=WxH` overrides for other
+    sensors. The software ISP only offers RGBA-family output on IPU, so
+    BGRx is pinned there to keep negotiation off formats the sensor path
+    only pretends to support.
+    """
+    override = os.environ.get("GLANCE_LIBCAMERA_CAPTURE", "").strip().lower()
+    if override:
+        try:
+            capture_w, capture_h = (int(part) for part in override.split("x", 1))
+            return (capture_w, capture_h), False
+        except ValueError:
+            log.warning("ignoring malformed GLANCE_LIBCAMERA_CAPTURE=%r", override)
+    if v4l2.is_ipu_capture(v4l2.default_device()):
+        return (3848, 2176), True
+    return (int(width), int(height)), False
+
+
+def _gst_pipeline(width: int, height: int, fps: int) -> "list[str]":
+    """A gst-launch pipeline producing packed BGR frames on stdout: one
+    frame is exactly `width*height*3` bytes, terminated by `fdsink`."""
+    (capture_w, capture_h), force_bgrx = _gst_capture_size(width, height)
+    capture_caps = f"video/x-raw,width={capture_w},height={capture_h},framerate={fps}/1"
+    if force_bgrx:
+        capture_caps += ",format=BGRx"
+    return [
+        _tool("gst-launch-1.0") or "gst-launch-1.0", "-q",
+        "libcamerasrc", "!",
+        capture_caps, "!",
+        "videorate", "!", f"video/x-raw,framerate={fps}/1", "!",
+        "videoscale", "!", f"video/x-raw,width={width},height={height},format=BGRx", "!",
+        "videoconvert", "!", f"video/x-raw,width={width},height={height},format=BGR", "!",
+        "fdsink", "fd=1", "sync=false",
+    ]
+
+
+class GstLibcameraCapture:
+    """The slice of `cv2.VideoCapture` that `camera.Camera` uses, over a
+    gst-launch subprocess. `grab` reads one packed frame off the child's
+    stdout — that read is also what drains the pipe, so a consumer that
+    falls behind drops frames in the pipeline instead of deadlocking on
+    a full pipe buffer.
+    """
+
+    def __init__(
+        self,
+        device: str = "libcamera",
+        width: int = 1280,
+        height: int = 720,
+        fps: int = 30,
+        rotation: Optional[int] = None,
+    ) -> None:
+        # `device` (libcamera:<index-or-id>) is not honoured here: the
+        # element has a camera-name property, but mapping an index onto
+        # it would mean enumerating libcamera's cameras from a second
+        # process. With one MIPI camera — the only machines that need
+        # this transport — its first camera is the camera.
+        self.device = device
+        self._width = width
+        self._height = height
+        self._fps = fps
+        self._rotation_override = rotation
+        self._rotation = 0
+        self._process: Optional[subprocess.Popen] = None
+        self._pending: Optional[bytes] = None
+        self._opened = False
+
+    def isOpened(self) -> bool:  # noqa: N802 - OpenCV spelling
+        return self._opened
+
+    def set(self, prop, value) -> bool:  # noqa: N802 - OpenCV spelling
+        # Size and rate are pipeline properties fixed at construction,
+        # like `LibcameraCapture`.
+        return True
+
+    def open(self) -> "GstLibcameraCapture":
+        if self._opened:
+            return self
+        if not _gstreamer_available():
+            raise RuntimeError(
+                "libcamera Python bindings are unavailable and GStreamer's "
+                "libcamerasrc element was not found either (install e.g. "
+                "gst-plugin-libcamera on Arch, gstreamer1.0-libcamera on Debian)"
+            )
+        self._rotation = _gst_rotation(self._rotation_override)
+        self._opened = True
+        return self
+
+    def grab(self) -> bool:
+        if not self._opened:
+            return False
+        if self._process is None and not self._start():
+            return False
+        assert self._process is not None and self._process.stdout is not None
+        frame = self._process.stdout.read(self._width * self._height * 3)
+        if frame is None or len(frame) < self._width * self._height * 3:
+            return False
+        self._pending = frame
+        return True
+
+    def retrieve(self) -> "tuple[bool, Optional[np.ndarray]]":
+        if self._pending is None:
+            return False, None
+        image = np.frombuffer(self._pending, dtype=np.uint8).reshape(
+            self._height, self._width, 3
+        )
+        if self._rotation == 180:
+            image = image[::-1, ::-1]
+        self._pending = None
+        return True, np.ascontiguousarray(image)
+
+    def release(self) -> None:
+        process, self._process = self._process, None
+        self._pending = None
+        self._opened = False
+        if process is None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+        if process.stdout is not None:
+            process.stdout.close()
+
+    def _start(self) -> bool:
+        pipeline = _gst_pipeline(self._width, self._height, self._fps)
+        env = dict(os.environ)
+        # The pipeline's INFO chatter (per-30-frame debayer benchmarks)
+        # would drown out enrollment prompts and the daemon's journal;
+        # warnings stay. Numeric, because "*:Warning" is silently
+        # ignored by libcamera versions that accept a plain number here.
+        env.setdefault("LIBCAMERA_LOG_LEVELS", "2")
+        log.info("opening camera via GStreamer/libcamera: %s", " ".join(pipeline))
+        try:
+            self._process = subprocess.Popen(
+                pipeline, stdout=subprocess.PIPE, stderr=None, env=env,
+            )
+        except OSError as error:
+            log.warning("could not start libcamera capture: %s", error)
+            return False
+        return True

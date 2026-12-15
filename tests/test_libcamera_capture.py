@@ -7,11 +7,16 @@ import pytest
 
 pytest.importorskip("cv2")
 
-from glanced import paths  # noqa: E402
+from glanced import paths, v4l2  # noqa: E402
+from glanced import libcamera_capture as lc  # noqa: E402
 from glanced.libcamera_capture import (  # noqa: E402
+    GstLibcameraCapture,
     LibcameraCapture,
     _capture_size,
     _configured_rotation,
+    _gst_capture_size,
+    _gst_pipeline,
+    _gst_rotation,
 )
 
 
@@ -151,3 +156,97 @@ def test_an_invalid_rotation_falls_back_to_the_camera_property(
     monkeypatch.setattr(paths, "ROTATION_FILE", target)
     assert _configured_rotation(_FakeLib, _FakeCamera(270)) == 270
     assert "ignoring rotation" in caplog.text
+
+
+# --- GStreamer transport (distros without Python bindings, e.g. Arch) ----
+
+
+def _fake_ipu(monkeypatch, is_ipu):
+    monkeypatch.delenv("GLANCE_LIBCAMERA_CAPTURE", raising=False)
+    monkeypatch.setattr(v4l2, "default_device", lambda: "/dev/video0")
+    monkeypatch.setattr(v4l2, "is_ipu_capture", lambda device: is_ipu)
+
+
+def test_gst_capture_size_on_ipu_forces_the_full_sensor_mode(monkeypatch):
+    # Asking libcamerasrc for 1280x720 would select the ov08x40's broken
+    # binned mode; the transport captures at the full stream size and
+    # the pipeline scales down, pinning BGRx on the way.
+    _fake_ipu(monkeypatch, True)
+    assert _gst_capture_size(1280, 720) == ((3848, 2176), True)
+
+
+def test_gst_capture_size_off_ipu_is_the_requested_size(monkeypatch):
+    _fake_ipu(monkeypatch, False)
+    assert _gst_capture_size(1280, 720) == ((1280, 720), False)
+
+
+def test_gst_capture_size_env_override_wins(monkeypatch):
+    _fake_ipu(monkeypatch, True)
+    monkeypatch.setenv("GLANCE_LIBCAMERA_CAPTURE", "1920x1080")
+    assert _gst_capture_size(1280, 720) == ((1920, 1080), False)
+
+
+def test_gst_pipeline_scales_and_converts_to_packed_bgr(monkeypatch):
+    _fake_ipu(monkeypatch, True)
+    joined = " ".join(_gst_pipeline(1280, 720, 30))
+    assert "width=3848,height=2176" in joined
+    assert "format=BGRx" in joined
+    assert "video/x-raw,width=1280,height=720,format=BGR" in joined
+    assert joined.endswith("fdsink fd=1 sync=false")
+
+
+def test_gst_rotation_defaults_to_a_half_turn_on_ipu(monkeypatch, tmp_path):
+    monkeypatch.delenv("GLANCE_ROTATE", raising=False)
+    monkeypatch.setattr(paths, "ROTATION_FILE", tmp_path / "missing")
+    _fake_ipu(monkeypatch, True)
+    assert _gst_rotation(None) == 180
+    _fake_ipu(monkeypatch, False)
+    assert _gst_rotation(None) == 0
+
+
+def test_gst_rotation_setting_and_override_win(monkeypatch, tmp_path):
+    _fake_ipu(monkeypatch, False)
+    monkeypatch.setattr(paths, "ROTATION_FILE", tmp_path / "missing")
+    monkeypatch.setenv("GLANCE_ROTATE", "180")
+    assert _gst_rotation(None) == 180
+    # A quarter turn would swap the frame size; the raw pipe cannot say
+    # so, and the transport declines rather than lie about dimensions.
+    monkeypatch.setenv("GLANCE_ROTATE", "90")
+    assert _gst_rotation(None) == 0
+    assert _gst_rotation(180) == 180
+    assert _gst_rotation(270) == 0
+
+
+def test_gst_retrieve_turns_a_half_turn(monkeypatch):
+    capture = GstLibcameraCapture(width=2, height=1)
+    capture._rotation = 180
+    capture._pending = bytes([1, 2, 3, 4, 5, 6])
+    ok, image = capture.retrieve()
+    assert ok
+    assert image.tolist() == [[[4, 5, 6], [1, 2, 3]]]
+
+
+def test_cameras_falls_back_to_gstreamer_without_bindings(monkeypatch):
+    def no_bindings():
+        raise ImportError("No module named 'libcamera'")
+
+    monkeypatch.setattr(lc, "_libcamera", no_bindings)
+    monkeypatch.setattr(lc, "_gstreamer_available", lambda: True)
+    assert lc.cameras() == ["gstreamer-libcamerasrc"]
+    monkeypatch.setattr(lc, "_gstreamer_available", lambda: False)
+    assert lc.cameras() == []
+
+
+def test_open_capture_uses_gstreamer_when_bindings_are_missing(monkeypatch):
+    monkeypatch.setattr(lc, "_bindings_available", lambda: False)
+    monkeypatch.setattr(lc, "_gstreamer_available", lambda: True)
+    capture = lc.open_capture("libcamera", width=640, height=480, fps=30)
+    assert isinstance(capture, GstLibcameraCapture)
+    capture.release()
+
+
+def test_open_capture_without_either_transport_says_so(monkeypatch):
+    monkeypatch.setattr(lc, "_bindings_available", lambda: False)
+    monkeypatch.setattr(lc, "_gstreamer_available", lambda: False)
+    with pytest.raises(RuntimeError, match="libcamerasrc"):
+        lc.open_capture("libcamera", width=640, height=480, fps=30)

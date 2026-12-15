@@ -7,8 +7,12 @@ libcamera's software ISP is what actually produces a picture.
 
 An explicit device always wins; a /dev/video* path selects the V4L2 backend,
 `libcamera` or `libcamera:<index-or-id>` selects libcamera. With no device
-chosen, libcamera is preferred when it can see a camera, because on those
-machines the raw V4L2 nodes open but never deliver a frame.
+chosen, libcamera is preferred only when the default V4L2 node is an Intel
+IPU capture node — those raw-Bayer nodes open but never deliver a frame to
+OpenCV, while a UVC camera behind a plain node is better served by the
+direct V4L2 path it already works through. Everywhere else the first V4L2
+capture node remains the default, and `$GLANCE_DEVICE=libcamera` still
+forces libcamera.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ def resolve(device: str | None = None) -> str:
     configured = os.environ.get("GLANCE_DEVICE", "").strip()
     if configured:
         return configured
-    if libcamera_devices():
+    default = v4l2.default_device()
+    if libcamera_devices() and v4l2.is_ipu_capture(default):
         return LIBCAMERA
-    return v4l2.default_device()
+    return default
