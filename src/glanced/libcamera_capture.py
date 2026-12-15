@@ -669,8 +669,18 @@ class GstLibcameraCapture:
         env.setdefault("LIBCAMERA_LOG_LEVELS", "2")
         log.info("opening camera via GStreamer/libcamera: %s", " ".join(pipeline))
         try:
+            # stderr is deliberately not inherited. A launcher that
+            # detaches the enrollment process — the shell panel's
+            # `setsid --fork` wrapper is the case that bites — exits and
+            # closes its stderr pipe seconds later; a gst-launch
+            # inheriting that fd then dies by SIGPIPE on libcamera's
+            # first log line, before a single frame is delivered, and
+            # enrollment from the panel can never capture anything.
+            # DEVNULL loses libcamera's diagnostics (run the same
+            # gst-launch pipeline by hand to see them); a dead pipe must
+            # not be able to kill capture.
             self._process = subprocess.Popen(
-                pipeline, stdout=subprocess.PIPE, stderr=None, env=env,
+                pipeline, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
             )
         except OSError as error:
             log.warning("could not start libcamera capture: %s", error)

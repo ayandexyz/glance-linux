@@ -22,6 +22,14 @@
 - `glancectl enroll` now says "the camera delivered no frames" instead of
   crashing in `np.stack([])` when a node opens but never streams.
 
+### Fixed
+- Enrolling from a launcher that detaches the process (the shell panel's
+  `setsid --fork` wrapper) captured nothing: the launcher exits and closes
+  its stderr pipe, and the GStreamer capture child inheriting that fd died
+  by SIGPIPE on libcamera's first log line. The capture child now writes
+  stderr to DEVNULL, and the enrollment window reports failure instead of
+  a Done checkmark when the camera stops delivering frames mid-sweep.
+
 ## 0.4.0 — 2026-10-22
 
 ### Added

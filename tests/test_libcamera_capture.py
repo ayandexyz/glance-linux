@@ -250,3 +250,26 @@ def test_open_capture_without_either_transport_says_so(monkeypatch):
     monkeypatch.setattr(lc, "_gstreamer_available", lambda: False)
     with pytest.raises(RuntimeError, match="libcamerasrc"):
         lc.open_capture("libcamera", width=640, height=480, fps=30)
+
+
+def test_gst_start_sends_stderr_to_devnull_not_the_parent(monkeypatch):
+    # A launcher that detaches enrollment (the panel's setsid wrapper)
+    # exits and closes its stderr pipe; a gst-launch inheriting that fd
+    # dies by SIGPIPE on libcamera's first log line and delivers no
+    # frames. The child's stderr must not be the parent's.
+    seen = {}
+
+    class FakeProcess:
+        stdout = None
+
+    def fake_popen(argv, **kwargs):
+        seen["argv"] = argv
+        seen.update(kwargs)
+        return FakeProcess()
+
+    monkeypatch.setattr(lc.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(lc, "_gst_pipeline", lambda width, height, fps: ["gst-launch-1.0"])
+    capture = GstLibcameraCapture(width=640, height=480)
+    assert capture._start()
+    assert seen["stdout"] == lc.subprocess.PIPE
+    assert seen["stderr"] == lc.subprocess.DEVNULL
