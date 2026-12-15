@@ -75,6 +75,31 @@ def test_an_explicit_device_always_wins(monkeypatch):
     assert v4l2.resolve(None) == "/dev/video7"
 
 
+def test_ipu_nodes_are_recognised_by_card_and_by_driver(monkeypatch):
+    # Intel IPU7 (and the IPU6 nodes sharing the isys driver): raw Bayer
+    # behind a capture node OpenCV cannot stream from.
+    monkeypatch.setattr(
+        v4l2, "querycap",
+        lambda path: Capability("isys", "ipu7", CAP_VIDEO_CAPTURE | STREAMING),
+    )
+    assert v4l2.is_ipu_capture("/dev/video0")
+    monkeypatch.setattr(
+        v4l2, "querycap",
+        lambda path: Capability("isys", "Intel IPU6 ISYS Capture 0", CAP_VIDEO_CAPTURE),
+    )
+    assert v4l2.is_ipu_capture("/dev/video0")
+
+
+def test_a_uvc_webcam_is_not_an_ipu_node(monkeypatch):
+    monkeypatch.setattr(
+        v4l2, "querycap",
+        lambda path: Capability("uvcvideo", "Integrated Camera", CAP_VIDEO_CAPTURE | STREAMING),
+    )
+    assert not v4l2.is_ipu_capture("/dev/video0")
+    monkeypatch.setattr(v4l2, "querycap", lambda path: None)
+    assert not v4l2.is_ipu_capture("/dev/video0")
+
+
 def test_codec_nodes_that_also_claim_capture_are_not_cameras():
     assert not Capability("x", "y", CAP_VIDEO_CAPTURE | CAP_VIDEO_M2M_MPLANE).is_camera
     assert Capability("x", "y", CAP_VIDEO_CAPTURE).is_camera

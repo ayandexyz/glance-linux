@@ -149,6 +149,16 @@ class CaptureWorker(QObject):
                         self.pose_captured.emit(completed.name)
                     if session.complete:
                         break
+                if not session.complete:
+                    # frames() ended early (camera died, was taken by
+                    # another process, delivered nothing): reporting
+                    # "finished" here showed the Done checkmark for an
+                    # enrollment that captured nothing.
+                    self.failed.emit(
+                        f"only {len(session.captured_poses)} of {len(poses.POSES)} poses "
+                        "captured; the camera stopped delivering frames"
+                    )
+                    return
         except Exception as error:  # camera open, V4L2, model load
             self.failed.emit(str(error))
             return

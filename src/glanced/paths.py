@@ -29,6 +29,11 @@ MODEL_DIR = Path(os.environ.get("GLANCE_MODEL_DIR") or DATA_DIR / "models")
 
 STORE_PATH = Path(os.environ.get("GLANCE_STORE") or DATA_DIR / "enrollment.bin")
 
+#: Optional. Degrees to turn a libcamera frame clockwise (0/90/180/270). Some
+#: MIPI sensors are mounted upside down without the kernel declaring it, so
+#: libcamera reports Rotation = 0 and the correction has to be configured.
+ROTATION_FILE = Path(os.environ.get("GLANCE_ROTATION_FILE") or DATA_DIR / "camera-rotation")
+
 #: Optional. If present (0600), the daemon arms itself at startup with the
 #: passphrase inside — the price of not having to run `glancectl arm` after
 #: every login. Written only by `glancectl arm --remember`.

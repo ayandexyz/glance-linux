@@ -1,4 +1,11 @@
-"""V4L2 capture.
+"""Camera capture, from V4L2 or libcamera.
+
+A plain UVC camera is grabbed straight from its /dev/video node with OpenCV.
+Cameras whose node is only raw Bayer (the Intel IPU6/IPU7 MIPI cameras in
+recent laptops) cannot be used that way: the kernel node opens, then never
+delivers a frame, because the ISP lives in libcamera. `capture.resolve()`
+picks the backend, and `libcamera_capture.LibcameraCapture` gives this module
+the same grab/retrieve surface as `cv2.VideoCapture`.
 
 Two frames come out of every grab, and the distinction matters to liveness:
 
@@ -28,7 +35,7 @@ from typing import Callable, Iterator, Optional, Sequence
 
 import numpy as np
 
-from . import v4l2
+from . import capture
 
 try:
     import cv2
@@ -47,15 +54,29 @@ STALL_TIMEOUT = 5.0
 
 @dataclass
 class CameraConfig:
-    #: None picks the camera: $GLANCE_DEVICE, else the first V4L2 node that
-    #: captures video (see `v4l2.default_device`).
+    #: None picks the camera: $GLANCE_DEVICE, else libcamera on IPU
+    #: machines (whose /dev/video nodes are raw Bayer), else the first
+    #: V4L2 node that captures video (see `capture.resolve`). A /dev/video
+    #: path forces the V4L2 backend, and "libcamera" or
+    #: "libcamera:<index-or-id>" forces libcamera.
     device: Optional[str] = None
     width: int = 1280
     height: int = 720
     fps: int = 30
 
 
-def _open_v4l2(device: str):
+def _open_capture(device: str, config: CameraConfig):
+    if capture.is_libcamera(device):
+        from .libcamera_capture import open_capture
+
+        # Python bindings when installed, GStreamer's libcamerasrc when
+        # the distro built libcamera without them (Arch).
+        return open_capture(
+            device,
+            width=config.width,
+            height=config.height,
+            fps=config.fps,
+        )
     return cv2.VideoCapture(device, cv2.CAP_V4L2)
 
 
@@ -71,10 +92,12 @@ class Camera:
         if cv2 is None:
             raise RuntimeError("opencv-python is required for capture")
         self.config = config
-        self.device = v4l2.resolve(config.device)
+        self.device = capture.resolve(config.device)
         self.stall_timeout = stall_timeout
         self.close_timeout = close_timeout
-        self._capture_factory = capture_factory or _open_v4l2
+        self._capture_factory = capture_factory or (
+            lambda device: _open_capture(device, config)
+        )
         self._capture = None
         self._reader: Optional[threading.Thread] = None
         # Everything below is shared with the reader thread, under _cond.

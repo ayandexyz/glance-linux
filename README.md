@@ -178,11 +178,30 @@ python -m venv .venv && .venv/bin/pip install -e '.[runtime,gui,dev]'
 .venv/bin/glancectl live --mode heavy        # liveness against your webcam, no unlock
 ```
 
-The camera is the first V4L2 node that captures video, skipping hardware
-codecs and metadata nodes; on an Apple Silicon Mac under Asahi that is
-`/dev/video1`, because `/dev/video0` is the video decoder. Set
-`GLANCE_DEVICE=/dev/videoN` (in the environment, or in the service with
-`systemctl --user edit glanced`) or pass `--device` to pick another one.
+On a machine whose default camera node is an Intel IPU6/IPU7 capture node,
+the camera is libcamera: those MIPI cameras expose only raw Bayer nodes
+under `/dev/video*`, and libcamera's software ISP is what turns those into
+a picture. Everywhere else the camera is the first V4L2 node that captures
+video, skipping hardware codecs and metadata nodes — a UVC webcam keeps
+working exactly as it did before; on an Apple Silicon Mac under Asahi that
+node is `/dev/video1`, because `/dev/video0` is the video decoder. Set
+`GLANCE_DEVICE` (in the environment, or in the service with
+`systemctl --user edit glanced`) or pass `--device` to pick another one:
+`/dev/videoN` forces the V4L2 path, `libcamera` or `libcamera:<index-or-id>`
+forces libcamera.
+
+libcamera reaches glanced two ways, automatically: through its Python
+bindings when the distro ships them, or through GStreamer's `libcamerasrc`
+element (`gst-plugin-libcamera` on Arch, `gstreamer1.0-libcamera` on
+Debian) when it does not — Arch's `libcamera` package, for instance, is
+built without Python bindings, so on Arch the GStreamer element is the one
+that drives an IPU camera.
+
+A sensor mounted upside down on a machine whose kernel does not declare it
+gets rotated frames. Write the clockwise correction — 0, 90, 180 or 270 — to
+`~/.local/share/glance/camera-rotation` (`$GLANCE_ROTATE` overrides it) and
+re-enroll. (The GStreamer transport defaults an IPU sensor to a half-turn
+when nothing is configured, and only honours 0/180.)
 
 Then the real thing:
 

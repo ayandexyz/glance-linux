@@ -119,3 +119,21 @@ def default_device(
 def resolve(device: Optional[str]) -> str:
     """An explicit device wins; None or empty means the default above."""
     return device if device else default_device()
+
+
+def is_ipu_capture(device: str) -> bool:
+    """True for Intel IPU6/IPU7 ISYS capture nodes.
+
+    Those nodes expose raw Bayer only: they answer `VIDIOC_QUERYCAP` as
+    video capture and open happily, but never deliver a frame to OpenCV,
+    because the ISP that makes a picture lives in libcamera. They are the
+    cameras libcamera has to be preferred for; a UVC camera behind a plain
+    node is better left to the direct V4L2 path.
+    """
+    try:
+        capability = querycap(device)
+    except OSError:
+        return False
+    if capability is None:
+        return False
+    return capability.card.lower().startswith("ipu") or capability.driver == "isys"

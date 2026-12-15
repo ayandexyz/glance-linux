@@ -135,9 +135,9 @@ class AttentionTracker:
         landmarker_factory: Optional[Callable[[], Any]] = None,
         camera_factory: Optional[Callable[[str], Any]] = None,
     ) -> None:
-        from . import v4l2
+        from . import capture
 
-        self.device = v4l2.resolve(device)
+        self.device = capture.resolve(device)
         self.fps = fps
         self._landmarker_factory = landmarker_factory or self._default_landmarker
         self._camera_factory = camera_factory or self._default_camera

@@ -103,9 +103,9 @@ class Daemon:
         camera_factory: Optional[Callable[[str], Any]] = None,
     ) -> None:
         self.mode = mode
-        from . import v4l2
+        from . import capture
 
-        self.device = v4l2.resolve(device)
+        self.device = capture.resolve(device)
         self.store_path = Path(store_path)
         self.scan_timeout = scan_timeout
         self.no_face_timeout = no_face_timeout

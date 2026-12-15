@@ -30,6 +30,51 @@ def test_every_tick_belongs_to_exactly_one_sector():
     assert set(counts.values()) == {enroll_window.TICKS_PER_SECTOR}
 
 
+def test_worker_reports_failure_when_the_camera_stops_mid_sweep(monkeypatch):
+    """frames() ending is not enrollment finishing.
+
+    The worker used to emit `finished` however its frame loop ended, so
+    a camera that delivered nothing (taken by another process, dead
+    pipeline) showed the Done checkmark for an enrollment with zero
+    captures — the window opened, flashed "done", and closed.
+    """
+    import numpy as np
+
+    class FakeCamera:
+        def __init__(self, config=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def frames(self):
+            for _ in range(3):
+                yield np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    class FakeProcessor:
+        def process(self, native, now, want_embedding=True):
+            return None
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("glanced.camera.Camera", FakeCamera)
+    monkeypatch.setattr("glanced.scan.FaceProcessor", FakeProcessor)
+
+    worker = enroll_window.CaptureWorker(device="/dev/video0", samples_per_pose=2, timeout=60)
+    failures, finished = [], []
+    worker.failed.connect(failures.append)
+    worker.finished.connect(finished.append)
+    worker.run()
+
+    assert finished == []
+    assert len(failures) == 1
+    assert "camera stopped delivering" in failures[0]
+
+
 def test_the_completion_ring_sits_inside_the_lit_ticks():
     """It reads as a hair smaller once the ticks vanish, rather than landing
     exactly where their tips were."""
