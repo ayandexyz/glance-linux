@@ -268,11 +268,21 @@ static int setuid_allowed(pam_handle_t *pamh, const char *service,
     return 1;
 }
 
+/*
+ * Whether a `prompt` answer is a password to try rather than a request for a
+ * scan. An empty line asks for the face scan; anything typed is a password,
+ * handed to the rest of the stack through PAM_AUTHTOK.
+ */
+static int prompt_is_password(const char *answer) {
+    return answer != NULL && answer[0] != '\0';
+}
+
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv) {
     (void)flags;
     int debug = 0;
     int timeout = DEFAULT_TIMEOUT_SECONDS;
     int allow_setuid = 0;
+    int prompt = 0;
     const char *allowed[MAX_ALLOWED_SERVICES];
     size_t allowed_count = 0;
 
@@ -280,6 +290,7 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         if (strcmp(argv[i], "debug") == 0) debug = 1;
         else if (strncmp(argv[i], "timeout=", 8) == 0) timeout = atoi(argv[i] + 8);
         else if (strcmp(argv[i], "allow_setuid") == 0) allow_setuid = 1;
+        else if (strcmp(argv[i], "prompt") == 0) prompt = 1;
         else if (strncmp(argv[i], "service=", 8) == 0 && allowed_count < MAX_ALLOWED_SERVICES) {
             allowed[allowed_count++] = argv[i] + 8;
         }
@@ -326,6 +337,25 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     if (stat(path, &st) != 0 || !S_ISSOCK(st.st_mode) || st.st_uid != pw->pw_uid) {
         if (debug) pam_syslog(pamh, LOG_NOTICE, "no daemon socket at %s", path);
         return PAM_AUTHINFO_UNAVAIL;
+    }
+
+    if (prompt) {
+        /* Ask before the camera looks. sudo otherwise starts the scan the
+           moment PAM runs; with `prompt` an empty Enter starts it and a
+           typed password is handed to pam_unix instead. */
+        char *answer = NULL;
+        int prc = pam_prompt(pamh, PAM_PROMPT_ECHO_OFF, &answer,
+                             "Glance: password or Enter to scan your face: ");
+        if (prc != PAM_SUCCESS) {
+            if (answer != NULL) free(answer);
+            return PAM_AUTHINFO_UNAVAIL;
+        }
+        if (prompt_is_password(answer)) {
+            pam_set_item(pamh, PAM_AUTHTOK, answer);
+            free(answer);
+            return PAM_AUTH_ERR;
+        }
+        free(answer);
     }
 
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);

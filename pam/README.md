@@ -97,9 +97,20 @@ not running, a daemon that is disarmed, a lockout after five failed attempts
 — falls through to the password exactly as before. `sudo -n` and script-driven
 `sudo` are untouched: no terminal, no scan.
 
+Without `prompt`, the scan starts the moment `sudo` asks. Add `prompt` to
+the stack line to wait for an answer first:
+
+```
+auth       sufficient                  pam_glance.so allow_setuid prompt
+```
+
+`sudo` then shows `Glance: password or Enter to scan your face:`. Enter on
+an empty line starts the scan; typing a password skips the camera and hands
+it to `pam_unix`. A typed password no longer waits for the scan ahead of it.
+
 ## Timing
 
-A typed password waits for the face scan ahead of it. The daemon caps that:
+Without `prompt`, a typed password waits for the face scan ahead of it. The daemon caps that:
 no face in view for 3 seconds ends the scan (`--no-face-timeout`), and a scan
 never runs longer than 8 seconds (`--scan-timeout`). In practice a recognised
 face unlocks in about two seconds, before you would have finished typing.
@@ -112,6 +123,7 @@ face unlocks in about two seconds, before you would have finished typing.
 | `timeout=N` | seconds to wait for the daemon (default 20) |
 | `allow_setuid` | allow a setuid context at all; see the sudo section above |
 | `service=NAME` | the PAM service `allow_setuid` applies to (default: `sudo`) |
+| `prompt` | ask before the scan: an empty Enter scans, a typed password goes to `pam_unix` |
 
 ## Build by hand
 

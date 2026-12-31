@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `pam_glance` gains a `prompt` stack option. Without it the scan starts the
+  moment `sudo` asks; with it the module first asks
+  `Glance: password or Enter to scan your face:`, starts the scan on an
+  empty Enter, and hands a typed password to `pam_unix` without opening the
+  camera.
+
 ## 0.4.0 — 2026-10-22
 
 ### Added
