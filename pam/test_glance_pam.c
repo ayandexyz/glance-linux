@@ -54,6 +54,12 @@ int main(int argc, char **argv) {
     service_program(NULL, program, sizeof(program));
     check(program[0] == '\0', "no service has no program");
 
+    printf("the prompt answer\n");
+    check(!prompt_is_password(NULL), "no answer means scan");
+    check(!prompt_is_password(""), "an empty line means scan");
+    check(prompt_is_password("x"), "one character is a password");
+    check(prompt_is_password("hunter2"), "a typed password is a password");
+
     printf("the request\n");
     char request[256];
     build_request(request, sizeof(request), "sudo");

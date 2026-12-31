@@ -84,6 +84,13 @@ The daemon runs as you, and it says yes to a face it recognises. So:
 > extension, malicious plugin or script — can run `sudo` and wait for you to
 > walk past the camera. When you do, it gets root.
 
+With the stack line written `auth sufficient pam_glance.so allow_setuid
+prompt`, that walk-past no longer works: `sudo` shows the Glance prompt and
+the camera starts only when someone at the terminal answers it with an empty
+Enter. A typed password is handed to `pam_unix` and never opens the camera.
+It does not make the face a stronger credential — once a scan runs, the same
+bargain applies.
+
 That is the bargain Howdy makes, and it is the whole of what this buys. The
 module keeps the blast radius as small as it can:
 
@@ -98,6 +105,10 @@ module keeps the blast radius as small as it can:
   not a cron job or a systemd service;
 - `-n` / `--non-interactive` is refused, because that flag means "never
   prompt me".
+- `prompt` (optional) makes the module ask first
+  (`Glance: password or Enter to scan your face:`) and start the camera only
+  after an empty Enter; a typed password goes to the password stack without a
+  scan. The scan no longer starts by itself.
 
 `sudoedit`, `su` and login managers are not covered. A failed scan — nobody in
 view, a face that does not match, a disarmed daemon, a lockout after five
