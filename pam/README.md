@@ -108,6 +108,11 @@ auth       sufficient                  pam_glance.so allow_setuid prompt
 an empty line starts the scan; typing a password skips the camera and hands
 it to `pam_unix`. A typed password no longer waits for the scan ahead of it.
 
+That is the walk-past case in [SECURITY.md](../SECURITY.md) closed for
+scripts: without `prompt` a script that runs `sudo` opens the camera and
+collects a face that happens to be in view; with it, someone has to answer
+the prompt first.
+
 ## Timing
 
 Without `prompt`, a typed password waits for the face scan ahead of it. The daemon caps that:
